@@ -6,6 +6,7 @@
 
 *********************************************************************/
 
+#include <cstdlib>
 #include "emu.h"
 #include "z180.h"
 
@@ -220,6 +221,8 @@ uint8_t z180asci_channel_base::cntlb_r()
 uint8_t z180asci_channel_base::stat_r()
 {
 	LOG("Z180 STAT%d  rd $%02x\n", m_id, m_asci_stat);
+	if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+		logerror("ASCI1 TRACE STAT1 read=%02X RDRF=%d time=%.6f\n", m_asci_stat, BIT(m_asci_stat, 7), machine().time().as_double());
 	return m_asci_stat;
 }
 
@@ -232,6 +235,8 @@ uint8_t z180asci_channel_base::tdr_r()
 uint8_t z180asci_channel_base::rdr_r()
 {
 	LOG("Z180 RDR%d   rd $%02x\n", m_id, m_asci_rdr);
+	if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+		logerror("ASCI1 TRACE RDR1 read=%02X fifo_rd=%u fifo_wr=%u time=%.6f\n", m_asci_rdr, m_fifo_rd, m_fifo_wr, machine().time().as_double());
 	if (!machine().side_effects_disabled())
 	{
 		if (m_fifo_rd != m_fifo_wr)
@@ -488,6 +493,8 @@ void z180asci_channel_base::update_received()
 	if (!((m_asci_cntla & Z180_CNTLA_MPE) && ((m_asci_cntla & Z180_CNTLA_MPBR_EFR) == 0)))
 	{
 		LOG("%s: %X received%s%s\n", machine().time().to_string(), m_rsr, (rx_error & Z180_STAT_FE) ? " (framing error)" : "", (rx_error & Z180_STAT_PE) ? " (bad parity)" : "");
+		if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+			logerror("ASCI1 TRACE BYTE=%02X errors=%02X rxline=%d time=%.6f\n", m_rsr, rx_error, m_rxa, machine().time().as_double());
 		set_fifo_data(m_rsr, rx_error);
 	}
 }
@@ -503,6 +510,8 @@ void z180asci_channel_base::receive_edge()
 		case STATE_START:
 			if(m_rxa == 0)
 			{
+				if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+					logerror("ASCI1 TRACE START edge time=%.6f divisor=%u\n", machine().time().as_double(), m_divisor);
 				m_rx_state = STATE_DATA;
 				m_rx_bits = 0;
 				m_rsr = 0;
@@ -514,6 +523,8 @@ void z180asci_channel_base::receive_edge()
 			break;
 		case STATE_DATA:
 			m_rsr |= m_rxa << m_rx_bits;
+			if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+				logerror("ASCI1 TRACE SAMPLE bit=%u level=%d shift=%02X time=%.6f\n", m_rx_bits, m_rxa, m_rsr, machine().time().as_double());
 			m_rx_bits++;
 			m_rx_count_to = m_divisor;
 			if (m_rx_bits == m_rx_total_bits)
@@ -544,6 +555,8 @@ void z180asci_channel_base::set_fifo_data(uint8_t data, uint8_t error)
 		m_fifo_wr = (m_fifo_wr + 1) & 3;
 	}
 	m_asci_stat |= Z180_STAT_RDRF;
+	if (m_id == 1 && std::getenv("WRITER_TRACE_ASCI1_RX"))
+		logerror("ASCI1 TRACE FIFO push=%02X status=%02X rd=%u wr=%u time=%.6f\n", data, m_asci_stat, m_fifo_rd, m_fifo_wr, machine().time().as_double());
 	if (m_asci_stat & Z180_STAT_RIE)
 	{
 		m_irq = 1;
