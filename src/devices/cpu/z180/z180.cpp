@@ -79,6 +79,7 @@ Hitachi HD647180 series:
 
  *****************************************************************************/
 
+#include <cstdlib>
 #include "emu.h"
 #include "z180.h"
 #include "z180dasm.h"
@@ -1781,7 +1782,13 @@ void z8s180_device::device_clock_changed()
 {
 	auto const rate = (m_cmr & 0x80) ? DERIVED_CLOCK(2,1) : (m_ccr & 0x80) ? DERIVED_CLOCK(1,1) : DERIVED_CLOCK(1,2);
 	m_asci[0]->set_clock(rate);
-	m_asci[1]->set_clock(rate);
+	// Writer diagnostic A/B: its documented ASCI1 baud is based on full PHI.
+	// Default preserves the core rate; the opt-in test uses the Z180 input clock.
+	const bool writer_asci1_full_phi = std::getenv("WRITER_TEST_ASCI1_FULL_PHI") != nullptr;
+	const u32 asci1_clock = writer_asci1_full_phi ? DERIVED_CLOCK(1,1) : rate;
+	m_asci[1]->set_clock(asci1_clock);
+	if (std::getenv("WRITER_TEST_ASCI1_CLOCK_TRACE"))
+		logerror("WRITER ASCI1 effective-clock=%u Hz mode=%s (scale=%08X input-clock=%u Hz)\n", m_asci[1]->clock(), writer_asci1_full_phi ? "full-PHI" : "core-rate", asci1_clock, clock());
 	m_csio->set_clock(rate);
 }
 
