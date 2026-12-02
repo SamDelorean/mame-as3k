@@ -162,7 +162,7 @@ protected:
 	required_device_array<ks0066_device, 2> m_lcdc;
 	required_device<nvram_device> m_nvram;
 	memory_share_creator<uint16_t> m_nvram_base;
-	required_device<intel_28f008b3b_device> m_flash;
+	required_device<micron_mt28f008b3b_device> m_flash;
 	required_ioport_array<16> m_keyboard;
 	required_device<alphasmart_applet_device> m_applet;
 	required_device<alphasmart_usb_device> m_usb;
@@ -640,7 +640,7 @@ void alphasmart3k_state::alphasmart3k(machine_config &config)
 	PALETTE(config, "palette", FUNC(alphasmart3k_state::alphasmart_palette), 2);
 
 	NVRAM(config, "nvram", nvram_device::DEFAULT_ALL_0).set_custom_handler(FUNC(alphasmart3k_state::init_empty_ram));
-	INTEL_28F008B3B(config, m_flash); // default contents from the "flash" region
+	MICRON_MT28F008B3B(config, m_flash); // default contents from the "flash" region
 	ALPHASMART_APPLET(config, m_applet);
 	ALPHASMART_USB(config, m_usb);
 	m_usb->irq_callback().set(m_maincpu, FUNC(mc68328_base_device::irq5_w));
