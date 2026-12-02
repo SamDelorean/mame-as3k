@@ -149,7 +149,12 @@ public:
 	void init_empty_ram(nvram_device &nvram, void *base, size_t size)
 	{
 		memset(base, 0, size);
-		memcpy(base, memregion("flash")->base(), 0x400);
+		// The "flash" region is byte-wide in CPU (big-endian) order; the RAM
+		// share holds native 16-bit words. Copy the vectors word by word.
+		uint8_t const *const flash = memregion("flash")->base();
+		uint16_t *const ram = static_cast<uint16_t *>(base);
+		for (unsigned i = 0; i < 0x400 / 2; i++)
+			ram[i] = get_u16be(flash + i * 2);
 	}
 
 protected:
