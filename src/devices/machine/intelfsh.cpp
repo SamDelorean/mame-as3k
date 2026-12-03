@@ -144,7 +144,6 @@ DEFINE_DEVICE_TYPE(SST_49LF020,              sst_49lf020_device,              "s
 DEFINE_DEVICE_TYPE(SHARP_LH28F400,           sharp_lh28f400_device,           "sharp_lh28f400",           "Sharp LH28F400 Flash")
 DEFINE_DEVICE_TYPE(SHARP_LH28F800SG,         sharp_lh28f800sg_device,         "sharp_lh28f800sg",         "Sharp LH28F800SG Flash")
 DEFINE_DEVICE_TYPE(INTEL_E28F008SA,          intel_e28f008sa_device,          "intel_e28f008sa",          "Intel E28F008SA Flash")
-DEFINE_DEVICE_TYPE(INTEL_28F008B3B,          intel_28f008b3b_device,          "intel_28f008b3b",          "Intel 28F008B3 Bottom Boot Flash")
 DEFINE_DEVICE_TYPE(MICRON_MT28F008B3B,       micron_mt28f008b3b_device,       "micron_mt28f008b3b",       "Micron MT28F008B3 Bottom Boot Flash")
 DEFINE_DEVICE_TYPE(INTEL_TE28F160,           intel_te28f160_device,           "intel_te28f160",           "Intel TE28F160 Flash")
 DEFINE_DEVICE_TYPE(SHARP_LH28F160S3,         sharp_lh28f160s3_device,         "sharp_lh28f160s3",         "Sharp LH28F160S3 Flash")
@@ -292,9 +291,6 @@ cat28f020_device::cat28f020_device(const machine_config &mconfig, const char *ta
 
 intel_e28f008sa_device::intel_e28f008sa_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: intelfsh8_device(mconfig, INTEL_E28F008SA, tag, owner, clock, 0x100000, MFG_INTEL, 0xa2) { m_has_reset_pin = true; }
-
-intel_28f008b3b_device::intel_28f008b3b_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
-	: intelfsh8_device(mconfig, INTEL_28F008B3B, tag, owner, clock, 0x100000, MFG_INTEL, 0xd3) { }
 
 micron_mt28f008b3b_device::micron_mt28f008b3b_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: intelfsh8_device(mconfig, MICRON_MT28F008B3B, tag, owner, clock, 0x100000, MFG_INTEL, 0x99) { }
@@ -675,7 +671,7 @@ uint32_t intelfsh_device::read_full(uint32_t address)
 		}
 		else if (type() == MICRON_MT28F008B3B)
 		{
-			// byte mode: only A0 is decoded, so the ID pair repeats
+			// only A0 is decoded in identifier mode, so the ID pair repeats
 			data = (address & 1) ? m_device_id : m_maker_id;
 		}
 		else
@@ -1349,18 +1345,11 @@ void intelfsh_device::write_full(uint32_t address, uint32_t data)
 
 				m_timer->adjust( attotime::from_msec( 4 ) );
 			}
-			else if (type() == INTEL_28F008B3B)
-			{
-				// 28F008B3 bottom boot: eight 8 KiB parameter blocks at 00000-0ffff,
-				// then fifteen 64 KiB main blocks. Erase times are approximate.
-				uint32_t const base = address < 0x10000 ? (address & ~0x1fffU) : (address & ~0xffffU);
-				uint32_t const size = address < 0x10000 ? 0x2000 : 0x10000;
-				memset(&m_data[base], 0xff, size);
-				m_timer->adjust(attotime::from_msec(address < 0x10000 ? 250 : 1000));
-			}
 			else if (type() == MICRON_MT28F008B3B)
 			{
-				// map C bottom boot: 16K boot, 2x8K parameter, 96K main, 7x128K main
+				// MT28F008B3 bottom boot: 16 KiB boot block, two 8 KiB parameter
+				// blocks, a 96 KiB main block, then seven 128 KiB main blocks.
+				// Erase times are approximate.
 				uint32_t base, size;
 				if (address < 0x4000) { base = 0; size = 0x4000; }
 				else if (address < 0x8000) { base = address & 0x6000; size = 0x2000; }
