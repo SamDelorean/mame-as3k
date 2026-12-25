@@ -8,7 +8,8 @@
 
 enum {
 	MC68HC11_IRQ_LINE           = 0,
-	MC68HC11_XIRQ_LINE          = 1
+	MC68HC11_XIRQ_LINE          = 1,
+	MC68HC11_PAI_LINE           = 2
 };
 
 DECLARE_DEVICE_TYPE(MC68HC11A1, mc68hc11a1_device)
@@ -49,6 +50,8 @@ public:
 	auto in_an7_callback() { return m_analog_cb[7].bind(); }
 	auto in_spi2_data_callback() { return m_spi2_data_input_cb.bind(); }
 	auto out_spi2_data_callback() { return m_spi2_data_output_cb.bind(); }
+	auto as2k_ir_tx_callback() { return m_as2k_ir_tx_cb.bind(); }
+	auto as2k_ir_event_callback() { return m_as2k_ir_event_cb.bind(); }
 
 	void set_default_config(uint8_t data) { assert(!configured()); m_config = data & m_config_mask; }
 
@@ -82,6 +85,7 @@ protected:
 	virtual std::unique_ptr<util::disasm_interface> create_disassembler() override;
 
 	void set_irq_state(uint8_t irqn, bool state);
+	void diagnostic_bootstrap_entry(const uint8_t *data, uint16_t size, uint16_t address);
 
 	virtual void mc68hc11_reg_map(memory_view::memory_view_entry &block, offs_t base) = 0;
 
@@ -108,6 +112,8 @@ protected:
 	void tmsk2_w(uint8_t data);
 	uint8_t pactl_r();
 	void pactl_w(uint8_t data);
+	uint8_t pacnt_r();
+	void pacnt_w(uint8_t data);
 	uint8_t pactl_ddra_r();
 	void pactl_ddra_w(uint8_t data);
 	template <int N> uint8_t spcr_r();
@@ -167,6 +173,7 @@ private:
 
 	uint32_t m_irq_state;
 	bool m_irq_asserted;
+	bool m_pai_asserted;
 
 	memory_access<16, 0, 0, ENDIANNESS_BIG>::cache m_cache;
 	memory_access<16, 0, 0, ENDIANNESS_BIG>::specific m_program;
@@ -175,6 +182,8 @@ private:
 	devcb_read8::array<8> m_analog_cb;
 	devcb_read8 m_spi2_data_input_cb;
 	devcb_write8 m_spi2_data_output_cb;
+	devcb_write8 m_as2k_ir_tx_cb;
+	devcb_write8 m_as2k_ir_event_cb;
 	int m_icount;
 
 	memory_view m_ram_view;
@@ -203,6 +212,7 @@ private:
 	uint8_t m_tflg2;
 	uint8_t m_tmsk2;
 	uint8_t m_pactl;
+	uint8_t m_pacnt;
 	uint8_t m_init;
 	uint8_t m_init2;
 
@@ -578,13 +588,26 @@ public:
 	// construction/destruction
 	mc68hc11d0_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
 
+	// Bounded diagnostic bootstrap support for the AS2000 takeover tests.
+	// Normal D0 users are unchanged unless this mode is explicitly enabled.
+	void set_diag_bootstrap(bool enable) { m_diag_bootstrap = enable; }
+	bool diag_bootstrap_enabled() const { return m_diag_bootstrap; }
+	uint8_t hprio() const { return m_hprio; }
+	void diag_bootstrap_load(const uint8_t *data, uint16_t size, uint16_t address = 0x0040);
+
 protected:
+	virtual void device_start() override ATTR_COLD;
 	virtual void device_reset() override ATTR_COLD;
 
 	virtual void mc68hc11_reg_map(memory_view::memory_view_entry &block, offs_t base) override;
 
 private:
 	uint8_t reg01_r();
+	uint8_t hprio_r();
+	void hprio_w(uint8_t data);
+
+	bool m_diag_bootstrap;
+	uint8_t m_hprio;
 };
 
 class mc68hc11e1_device : public mc68hc11_cpu_device

@@ -65,11 +65,14 @@ mc68hc11_cpu_device::mc68hc11_cpu_device(const machine_config &mconfig, device_t
 	, device_nvram_interface(mconfig, *this, (config_mask & 0xf9) != 0)
 	, m_program_config("program", ENDIANNESS_BIG, 8, 16, 0, address_map_constructor(FUNC(mc68hc11_cpu_device::internal_map), this))
 	, m_irq_asserted(false)
+	, m_pai_asserted(false)
 	, m_port_input_cb(*this, 0xff)
 	, m_port_output_cb(*this)
 	, m_analog_cb(*this, 0)
 	, m_spi2_data_input_cb(*this, 0xff)
 	, m_spi2_data_output_cb(*this)
+	, m_as2k_ir_tx_cb(*this)
+	, m_as2k_ir_event_cb(*this)
 	, m_ram_view(*this, "ram")
 	, m_reg_view(*this, "regs")
 	, m_eeprom_view(*this, "eeprom")
@@ -122,6 +125,8 @@ mc68hc11a1_device::mc68hc11a1_device(const machine_config &mconfig, const char *
 
 mc68hc11d0_device::mc68hc11d0_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock)
 	: mc68hc11_cpu_device(mconfig, MC68HC11D0, tag, owner, clock, 192, 64, 0, 0, 0x00, 0x06, 0x3b)
+	, m_diag_bootstrap(false)
+	, m_hprio(0x00)
 {
 }
 
@@ -263,6 +268,16 @@ void mc68hc11_cpu_device::pactl_w(uint8_t data)
 	m_pactl = data & 0x77;
 }
 
+uint8_t mc68hc11_cpu_device::pacnt_r()
+{
+	return m_pacnt;
+}
+
+void mc68hc11_cpu_device::pacnt_w(uint8_t data)
+{
+	m_pacnt = data;
+}
+
 uint8_t mc68hc11a1_device::pactl_ddra7_r()
 {
 	return (ddr_r<0>() & 0x80) | pactl_r();
@@ -366,6 +381,10 @@ void mc68hc11_cpu_device::tflg2_w(uint8_t data)
 		set_irq_state(0x10, false);
 	if (BIT(m_tflg2 & data, 6))
 		set_irq_state(0x07, false);
+	if (BIT(m_tflg2 & data, 5))
+		set_irq_state(0x11, false);
+	if (BIT(m_tflg2 & data, 4))
+		set_irq_state(0x12, false);
 	m_tflg2 &= ~data;
 }
 
@@ -380,6 +399,10 @@ void mc68hc11_cpu_device::tmsk2_w(uint8_t data)
 		set_irq_state(0x10, BIT(data, 7));
 	if (BIT(m_tflg2 & (m_tmsk2 ^ data), 6))
 		set_irq_state(0x07, BIT(data, 6));
+	if (BIT(m_tflg2 & (m_tmsk2 ^ data), 5))
+		set_irq_state(0x11, BIT(data, 5));
+	if (BIT(m_tflg2 & (m_tmsk2 ^ data), 4))
+		set_irq_state(0x12, BIT(data, 4));
 
 	// TODO: prescaler bits are time-protected
 	m_tmsk2 = data;
@@ -598,6 +621,7 @@ void mc68hc11d0_device::mc68hc11_reg_map(memory_view::memory_view_entry &block, 
 	block(base + 0x24, base + 0x24).rw(FUNC(mc68hc11d0_device::tmsk2_r), FUNC(mc68hc11d0_device::tmsk2_w)); // TMSK2
 	block(base + 0x25, base + 0x25).rw(FUNC(mc68hc11d0_device::tflg2_r), FUNC(mc68hc11d0_device::tflg2_w)); // TFLG2
 	block(base + 0x26, base + 0x26).rw(FUNC(mc68hc11d0_device::pactl_ddra_r), FUNC(mc68hc11d0_device::pactl_ddra_w)); // PACTL
+	block(base + 0x27, base + 0x27).rw(FUNC(mc68hc11d0_device::pacnt_r), FUNC(mc68hc11d0_device::pacnt_w)); // PACNT
 	block(base + 0x28, base + 0x28).r(FUNC(mc68hc11d0_device::spcr_r<0>)).nopw(); // SPCR
 	block(base + 0x29, base + 0x29).r(FUNC(mc68hc11d0_device::spsr_r<0>)).nopw(); // SPSR
 	block(base + 0x2a, base + 0x2a).rw(FUNC(mc68hc11d0_device::spdr_r<0>), FUNC(mc68hc11d0_device::spdr_w<0>)); // SPDR
@@ -607,6 +631,7 @@ void mc68hc11d0_device::mc68hc11_reg_map(memory_view::memory_view_entry &block, 
 	block(base + 0x2f, base + 0x2f).nopw(); // SCDR
 	block(base + 0x39, base + 0x39).rw(FUNC(mc68hc11d0_device::option_r), FUNC(mc68hc11d0_device::option_w)); // OPTION
 	block(base + 0x3a, base + 0x3a).nopw(); // COPRST (watchdog)
+	block(base + 0x3c, base + 0x3c).rw(FUNC(mc68hc11d0_device::hprio_r), FUNC(mc68hc11d0_device::hprio_w)); // HPRIO
 	block(base + 0x3d, base + 0x3d).rw(FUNC(mc68hc11d0_device::init_r), FUNC(mc68hc11d0_device::init_w)); // INIT
 	block(base + 0x3f, base + 0x3f).rw(FUNC(mc68hc11d0_device::config_r), FUNC(mc68hc11d0_device::config_w)); // CONFIG
 }
@@ -924,8 +949,10 @@ void mc68hc11_cpu_device::device_start()
 	save_item(NAME(m_tcnt));
 //  save_item(NAME(m_por));
 	save_item(NAME(m_tflg2));
+	save_item(NAME(m_pai_asserted));
 	save_item(NAME(m_tmsk2));
 	save_item(NAME(m_pactl));
+	save_item(NAME(m_pacnt));
 	save_item(NAME(m_frc_base));
 	save_item(NAME(m_reset_time));
 	save_item(NAME(m_port_data));
@@ -1025,8 +1052,10 @@ void mc68hc11_cpu_device::device_reset()
 	m_tctl2 = 0;
 	m_tflg1 = 0;
 	m_tflg2 = 0;
+	m_pai_asserted = false;
 	m_tmsk2 = 3; // timer prescale
 	m_pactl = 0;
+	m_pacnt = 0;
 	m_irq_state = 0x80000000 | (m_irq_state & 0x04000000);
 	if (m_irq_asserted)
 		set_irq_state(0x06, true);
@@ -1044,12 +1073,59 @@ void mc68hc11a1_device::device_reset()
 	ddr_w<1>(0xff);
 }
 
+void mc68hc11d0_device::device_start()
+{
+	mc68hc11_cpu_device::device_start();
+	save_item(NAME(m_hprio));
+	save_item(NAME(m_diag_bootstrap));
+}
+
 void mc68hc11d0_device::device_reset()
 {
 	mc68hc11_cpu_device::device_reset();
 
 	m_port_data[0] &= 0x8f;
 	ddr_w<0>(0x70);
+	m_hprio = m_diag_bootstrap ? 0xc0 : 0x00;
+}
+
+uint8_t mc68hc11d0_device::hprio_r()
+{
+	// Preserve the pre-patch unmapped-read behavior for normal D0 users.
+	return m_diag_bootstrap ? m_hprio : 0xff;
+}
+
+
+void mc68hc11d0_device::hprio_w(uint8_t data)
+{
+	// This is deliberately a bounded diagnostic subset, not complete D0
+	// HPRIO emulation. Outside diagnostic bootstrap mode it is inert.
+	if (!m_diag_bootstrap || !(m_hprio & 0x40))
+		return;
+
+	const uint8_t old = m_hprio;
+
+	// MDA may change while SMOD=1.
+	m_hprio = (m_hprio & ~0x20) | (data & 0x20);
+
+	// RBOOT and SMOD may be cleared, but never reasserted until RESET.
+	if (!(data & 0x80))
+		m_hprio &= ~0x80;
+	if (!(data & 0x40))
+		m_hprio &= ~0x40;
+
+	logerror("HC11D0 HPRIO %02X -> %02X\n", old, m_hprio);
+}
+
+
+void mc68hc11d0_device::diag_bootstrap_load(const uint8_t *data, uint16_t size, uint16_t address)
+{
+	if (!m_diag_bootstrap)
+		fatalerror("HC11D0 diagnostic bootstrap load requested while disabled");
+
+	m_hprio = 0xc0; // RBOOT=1, SMOD=1, MDA=0
+	m_config |= 0x04; // NOCOP=1 in special mode
+	diagnostic_bootstrap_entry(data, size, address);
 }
 
 void mc68hc11e1_device::device_reset()
@@ -1201,6 +1277,30 @@ void mc68hc11_cpu_device::set_irq_state(uint8_t irqn, bool state)
 		m_irq_state &= ~(0x80000000 >> irqn);
 }
 
+void mc68hc11_cpu_device::diagnostic_bootstrap_entry(const uint8_t *data, uint16_t size, uint16_t address)
+{
+	const uint32_t ram_start = 0x0040;
+	const uint32_t ram_end = ram_start + m_internal_ram_size;
+
+	if (address < ram_start || uint32_t(address) + size > ram_end)
+		fatalerror("HC11 diagnostic bootstrap image $%04X + %u exceeds internal RAM", address, size);
+
+	for (uint16_t i = 0; i < size; i++)
+		m_program.write_byte(address + i, data[i]);
+
+	// device_reset() leaves RESET pending and the CPU in reset wait state.
+	// A completed bootstrap-ROM transfer has already consumed that reset path,
+	// so diagnostic execution starts directly at the downloaded RAM entry.
+	m_irq_state = 0;
+	m_irq_asserted = false;
+	m_wait_state = 0;
+	m_stop_state = 0;
+	m_ccr = CC_X | CC_I | CC_S;
+	m_pc = address;
+	m_ppc = address;
+}
+
+
 void mc68hc11_cpu_device::execute_set_input(int inputnum, int state)
 {
 	switch (inputnum)
@@ -1216,6 +1316,31 @@ void mc68hc11_cpu_device::execute_set_input(int inputnum, int state)
 	case MC68HC11_XIRQ_LINE:
 		set_irq_state(0x05, state != CLEAR_LINE);
 		break;
+
+	case MC68HC11_PAI_LINE:
+	{
+		bool const level = state != CLEAR_LINE;
+		bool const rising = !m_pai_asserted && level;
+		bool const falling = m_pai_asserted && !level;
+		m_pai_asserted = level;
+		if ((BIT(m_pactl, 4) && rising) || (!BIT(m_pactl, 4) && falling))
+		{
+			m_tflg2 |= 0x10;
+			if (BIT(m_tmsk2, 4))
+				set_irq_state(0x12, true);
+
+			if (BIT(m_pactl, 6) && !BIT(m_pactl, 5))
+			{
+				if (++m_pacnt == 0)
+				{
+					m_tflg2 |= 0x20;
+					if (BIT(m_tmsk2, 5))
+						set_irq_state(0x11, true);
+				}
+			}
+		}
+		break;
+	}
 
 	default:
 		logerror("Unknown input %d = %d\n", inputnum, state);
@@ -1239,6 +1364,21 @@ void mc68hc11_cpu_device::execute_run()
 		else
 		{
 			m_ppc = m_pc;
+			uint16_t const pc = m_ppc;
+			if (pc == 0xd1ef)
+				m_as2k_ir_tx_cb(m_d.d8.b);
+			else if (pc == 0xd220)
+				m_as2k_ir_event_cb(0x01);
+			else if (pc == 0xd0d7)
+				m_as2k_ir_event_cb(0x30);
+			else if (pc == 0xd2dc)
+				m_as2k_ir_event_cb(0x10);
+			else if (pc == 0x9719)
+				m_as2k_ir_event_cb(0x11);
+			else if (pc == 0xd437)
+				m_as2k_ir_event_cb(0x20);
+			else if (pc == 0xd47d)
+				m_as2k_ir_event_cb(0x21);
 			debugger_instruction_hook(m_pc);
 
 			op = FETCH();

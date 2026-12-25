@@ -320,7 +320,23 @@ void z180asci_channel_base::rdr_w(uint8_t data)
 void z180asci_channel_base::asext_w(uint8_t data)
 {
 	if (m_asci_ext & Z180_ASEXT_BRK_EN)
+	{
 		m_tx_state = (m_asci_ext & Z180_ASEXT_BRK_SEND) ? STATE_BREAK : STATE_WAIT;
+
+		// WRITER_RE_08 Hallazgo 7 (autorizado por Samuel, 2026-11-28):
+		// BRK_SEND es un forzado asincrono de la linea en el Z8018x real,
+		// independiente del generador de baud rate / TDR. device_clock_changed()
+		// (abajo) cancela incondicionalmente m_tra_clock, y el unico otro sitio
+		// que mueve TXA para STATE_BREAK es transmit_edge(), que solo se alcanza
+		// desde ese mismo timer (o un reloj externo por CKA, no cableado en este
+		// hardware). Firmware que usa BRK_SEND como senal fuera de banda sin
+		// escribir nunca TDR podia pedir un break que jamas llegaba al pin fisico.
+		// Aplicar/liberar el break sobre el pin de inmediato aqui.
+		if (m_tx_state == STATE_BREAK)
+			output_txa(0);
+		else if (m_asci_stat & Z180_STAT_TDRE)
+			output_txa(1);
+	}
 	device_clock_changed();
 }
 
